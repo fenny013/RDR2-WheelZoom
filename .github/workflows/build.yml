@@ -1,0 +1,50 @@
+name: build and release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: set up rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+      - name: check formatting
+        run: cargo +stable fmt --check
+      - name: run clippy
+        run: cargo +stable clippy --locked --release --target x86_64-pc-windows-msvc -- -D warnings
+      - name: build WheelZoom.asi
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/x86_64-pc-windows-msvc/release/rdr2_wheel_zoom_controls.dll WheelZoom.asi -ErrorAction Stop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WheelZoom-windows-x64
+          path: WheelZoom.asi
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WheelZoom-windows-x64
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" WheelZoom.asi --verify-tag --title "Wheel Zoom $TAG" --generate-notes
